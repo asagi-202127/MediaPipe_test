@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hand Landmarker Test</title>
+  <style>
+    body {
+      margin: 0;
+      background: #111;
+      color: #fff;
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+    }
+    .container {
+      position: relative;
+      width: 95vw;
+      max-width: 640px;
+      aspect-ratio: 4 / 3;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    }
+    video, canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* 鏡写し表示 */
+    }
+    #status {
+      margin-top: 12px;
+      font-size: 1rem;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="output_canvas"></canvas>
+  </div>
+  <div id="status">AIモデルを読み込み中...</div>
+
+  <script type="module">
+    import {
+      HandLandmarker,
+      FilesetResolver,
+      DrawingUtils
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("output_canvas");
+    const ctx = canvas.getContext("2d");
+    const statusText = document.getElementById("status");
+
+    let handLandmarker;
+    let lastVideoTime = -1;
+
+    // 1. HandLandmarker の初期化
+    async function init() {
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+      );
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 2 // 両手まで同時に検出
+      });
+
+      statusText.innerText = "カメラを起動中...";
+      startCamera();
+    }
+
+    // 2. カメラの起動（PC・スマホ両対応）
+    function startCamera() {
+      navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "user",
+          width: { ideal: 640 },
+          height: { ideal: 480 }
+        }
+      }).then((stream) => {
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          video.play();
+          statusText.innerText = "カメラに手を映してください";
+          predictWebcam();
+        };
+      }).catch((err) => {
+        console.error(err);
+        statusText.innerText = "カメラの起動に失敗しました（許可設定を確認してください）";
+      });
+    }
+
+    // 3. 毎フレームの推論と骨格描画ループ
+    function predictWebcam() {
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const drawingUtils = new DrawingUtils(ctx);
+
+        if (lastVideoTime !== video.currentTime) {
+          lastVideoTime = video.currentTime;
+          const results = handLandmarker.detectForVideo(video, performance.now());
+
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+          // 手が検出された場合の描画
+          if (results.landmarks && results.landmarks.length > 0) {
+            statusText.innerText = `検出中の手の数: ${results.landmarks.length} 本`;
+
+            for (const landmarks of results.landmarks) {
+              // 骨格の線を描画
+              drawingUtils.drawConnectors(landmarks, HandLandmarker.HAND_CONNECTIONS, {
+                color: "#00FF88",
+                lineWidth: 3
+              });
+              // 21個の関節の点を描画
+              drawingUtils.drawLandmarks(landmarks, {
+                color: "#FF3366",
+                lineWidth: 1,
+                radius: 4
+              });
+            }
+          } else {
+            statusText.innerText = "カメラに手を映してください";
+          }
+        }
+      }
+      requestAnimationFrame(predictWebcam);
+    }
+
+    init();
+  </script>
+</body>
+</html>

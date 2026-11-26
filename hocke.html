@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>手のひらエアホッケー（傾き操作版）</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+    body {
+      margin: 0;
+      background: #0a0a12;
+      color: #fff;
+      font-family: 'Segoe UI', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    .game-wrapper {
+      position: relative;
+      width: 94vw;
+      max-width: 450px;
+      aspect-ratio: 3 / 4;
+      max-height: 86vh;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 0 30px rgba(0, 255, 200, 0.25);
+      border: 2px solid #00f0ff;
+      background: #000;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    video {
+      display: none;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(10, 10, 20, 0.85);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      z-index: 10;
+      cursor: pointer;
+    }
+    #overlay h1 {
+      font-size: 1.65rem;
+      margin: 0 0 12px;
+      color: #00f0ff;
+      text-shadow: 0 0 12px rgba(0, 240, 255, 0.8);
+    }
+    #overlay p {
+      font-size: 0.92rem;
+      line-height: 1.6;
+      color: #ddd;
+      margin: 0 0 24px;
+    }
+    .btn {
+      padding: 14px 32px;
+      font-size: 1.1rem;
+      font-weight: bold;
+      color: #0a0a12;
+      background: #00f0ff;
+      border: none;
+      border-radius: 30px;
+      box-shadow: 0 0 15px rgba(0, 240, 255, 0.7);
+      cursor: pointer;
+    }
+    .btn:disabled {
+      background: #555;
+      color: #999;
+      box-shadow: none;
+      cursor: wait;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="game-wrapper">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="gameCanvas" width="450" height="600"></canvas>
+
+    <div id="overlay">
+      <h1 id="overlayTitle">🕹️ 手の向きエアホッケー</h1>
+      <p id="overlayDesc">
+        手首を操縦桿のように傾けてパドルを操作！<br>
+        ・左右に傾ける ➡ 左右移動<br>
+        ・奥に倒す／手前に引く ➡ 前後移動<br>
+        先に 5点 取った方が勝ちです。
+      </p>
+      <button id="startBtn" class="btn" disabled>AI読み込み中...</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      HandLandmarker,
+      FilesetResolver
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const overlayTitle = document.getElementById("overlayTitle");
+    const overlayDesc = document.getElementById("overlayDesc");
+    const startBtn = document.getElementById("startBtn");
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const GOAL_WIDTH = 160;
+    const WIN_SCORE = 5;
+
+    let handLandmarker;
+    let lastVideoTime = -1;
+    let gameState = "LOADING";
+    let audioCtx = null;
+
+    // ゲームオブジェクト
+    const puck = { x: W / 2, y: H / 2, vx: 0, vy: 0, r: 16 };
+    const player = { x: W / 2, y: H - 80, prevX: W / 2, prevY: H - 80, vx: 0, vy: 0, r: 30 };
+    const cpu = { x: W / 2, y: 80, prevX: W / 2, prevY: 80, vx: 0, vy: 0, r: 30 };
+
+    let playerScore = 0;
+    let cpuScore = 0;
+    let latestLandmarks = null;
+    let cropInfo = { sx: 0, sy: 0, sWidth: 640, sHeight: 480 };
+
+    // 現在の手の傾き入力（-1.0 〜 +1.0）
+    let handInput = { x: 0, y: 0 };
+
+    // -----------------------------------------
+    // 1. サウンド生成 (Web Audio API)
+    // -----------------------------------------
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    function playHitSound(freq = 320, duration = 0.08) {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + duration);
+
+      gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function playGoalSound(isPlayerGoal) {
+      if (!audioCtx) return;
+      const notes = isPlayerGoal ? [523.25, 659.25, 783.99, 1046.5] : [300, 220, 150];
+      notes.forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = isPlayerGoal ? "sine" : "sawtooth";
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime + i * 0.09);
+
+        gain.gain.setValueAtTime(0.25, audioCtx.currentTime + i * 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + i * 0.09 + 0.25);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(audioCtx.currentTime + i * 0.09);
+        osc.stop(audioCtx.currentTime + i * 0.09 + 0.25);
+      });
+    }
+
+    // -----------------------------------------
+    // 2. MediaPipe & カメラ初期化
+    // -----------------------------------------
+    async function init() {
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+      );
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 1
+      });
+
+      startCamera();
+    }
+
+    function startCamera() {
+      navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "user",
+          width: { ideal: 640 },
+          height: { ideal: 480 }
+        }
+      }).then((stream) => {
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          video.play();
+          gameState = "READY";
+          startBtn.disabled = false;
+          startBtn.innerText = "タップしてスタート！";
+          requestAnimationFrame(gameLoop);
+        };
+      }).catch((err) => {
+        console.error(err);
+        startBtn.innerText = "カメラ許可が必要です";
+      });
+    }
+
+    // -----------------------------------------
+    // 3. ゲーム進行 & 手の向き計算ロジック
+    // -----------------------------------------
+    startBtn.addEventListener("click", () => {
+      if (gameState === "READY" || gameState === "GAMEOVER") {
+        initAudio();
+        playerScore = 0;
+        cpuScore = 0;
+        player.x = W / 2;
+        player.y = H - 80;
+        resetPuck(true);
+        gameState = "PLAYING";
+        overlay.style.display = "none";
+      }
+    });
+
+    function resetPuck(towardPlayer = true) {
+      puck.x = W / 2;
+      puck.y = H / 2;
+      const angle = (Math.random() * 0.8 - 0.4);
+      const speed = 5.5;
+      puck.vx = Math.sin(angle) * speed;
+      puck.vy = (towardPlayer ? 1 : -1) * Math.cos(angle) * speed;
+    }
+
+    function toCanvasCoord(normX, normY) {
+      const vx = normX * video.videoWidth;
+      const vy = normY * video.videoHeight;
+      const cx = ((vx - cropInfo.sx) / cropInfo.sWidth) * W;
+      const cy = ((vy - cropInfo.sy) / cropInfo.sHeight) * H;
+      return { x: W - cx, y: cy };
+    }
+
+    // わずかな手のブレを無視するデッドゾーン処理
+    function applyDeadzone(value, deadzone = 0.16) {
+      if (Math.abs(value) < deadzone) return 0;
+      const normalized = (value - Math.sign(value) * deadzone) / (1 - deadzone);
+      return Math.max(-1, Math.min(1, normalized));
+    }
+
+    // 手の向き（傾きベクトル）を算出
+    function updateHandOrientation() {
+      if (!latestLandmarks) {
+        handInput.x *= 0.8;
+        handInput.y *= 0.8;
+        return;
+      }
+
+      const wrist = toCanvasCoord(latestLandmarks[0].x, latestLandmarks[0].y);
+      const middleBase = toCanvasCoord(latestLandmarks[9].x, latestLandmarks[9].y);
+
+      const dx = middleBase.x - wrist.x;
+      const dy = middleBase.y - wrist.y;
+      const len2D = Math.hypot(dx, dy) || 1;
+
+      // 1. 左右の傾き：手首から中指への横方向の傾き比率
+      const rawTiltX = dx / len2D;
+
+      // 2. 前後の傾き：中指の付け根のZ座標（奥に倒すとマイナス、手前に引くとプラス）
+      const rawTiltZ = latestLandmarks[9].z * 10.5;
+
+      handInput.x = applyDeadzone(rawTiltX, 0.16);
+      handInput.y = applyDeadzone(rawTiltZ, 0.16);
+    }
+
+    function updatePhysics() {
+      // 1. プレイヤーパドルの移動（手の向きに応じて速度移動）
+      player.prevX = player.x;
+      player.prevY = player.y;
+
+      const maxSpeed = 11.5;
+      player.x += handInput.x * maxSpeed;
+      player.y += handInput.y * maxSpeed;
+
+      // 自陣（画面下半分）に可動範囲を制限
+      player.x = Math.max(player.r, Math.min(W - player.r, player.x));
+      player.y = Math.max(H / 2 + player.r, Math.min(H - player.r, player.y));
+
+      player.vx = player.x - player.prevX;
+      player.vy = player.y - player.prevY;
+
+      // 2. CPUパドルのAI移動
+      cpu.prevX = cpu.x;
+      cpu.prevY = cpu.y;
+
+      let cpuTargetX = W / 2;
+      let cpuTargetY = 75;
+      const cpuSpeed = 4.6;
+
+      if (puck.y < H / 2) {
+        cpuTargetX = puck.x;
+        cpuTargetY = Math.min(H / 2 - cpu.r - 10, puck.y - 10);
+      }
+
+      const dx = cpuTargetX - cpu.x;
+      const dy = cpuTargetY - cpu.y;
+      const distToTarget = Math.hypot(dx, dy);
+      if (distToTarget > 1) {
+        cpu.x += (dx / distToTarget) * Math.min(cpuSpeed, distToTarget);
+        cpu.y += (dy / distToTarget) * Math.min(cpuSpeed, distToTarget);
+      }
+      cpu.x = Math.max(cpu.r, Math.min(W - cpu.r, cpu.x));
+      cpu.y = Math.max(cpu.r, Math.min(H / 2 - cpu.r, cpu.y));
+      cpu.vx = cpu.x - cpu.prevX;
+      cpu.vy = cpu.y - cpu.prevY;
+
+      // 3. パックの移動と摩擦
+      puck.x += puck.vx;
+      puck.y += puck.vy;
+      puck.vx *= 0.996;
+      puck.vy *= 0.996;
+
+      // 左右の壁反射
+      if (puck.x - puck.r < 0) {
+        puck.x = puck.r;
+        puck.vx = Math.abs(puck.vx);
+        playHitSound(220, 0.05);
+      } else if (puck.x + puck.r > W) {
+        puck.x = W - puck.r;
+        puck.vx = -Math.abs(puck.vx);
+        playHitSound(220, 0.05);
+      }
+
+      // 上下の壁 & ゴール判定
+      const goalLeft = (W - GOAL_WIDTH) / 2;
+      const goalRight = (W + GOAL_WIDTH) / 2;
+      const inGoalX = puck.x > goalLeft && puck.x < goalRight;
+
+      if (puck.y - puck.r < 0) {
+        if (inGoalX) {
+          playerScore++;
+          playGoalSound(true);
+          checkWinOrReset(false);
+          return;
+        } else {
+          puck.y = puck.r;
+          puck.vy = Math.abs(puck.vy);
+          playHitSound(220, 0.05);
+        }
+      } else if (puck.y + puck.r > H) {
+        if (inGoalX) {
+          cpuScore++;
+          playGoalSound(false);
+          checkWinOrReset(true);
+          return;
+        } else {
+          puck.y = H - puck.r;
+          puck.vy = -Math.abs(puck.vy);
+          playHitSound(220, 0.05);
+        }
+      }
+
+      // 4. パドルとパックの衝突判定
+      handlePaddleCollision(player, 420);
+      handlePaddleCollision(cpu, 340);
+    }
+
+    function handlePaddleCollision(paddle, soundFreq) {
+      const dx = puck.x - paddle.x;
+      const dy = puck.y - paddle.y;
+      const dist = Math.hypot(dx, dy);
+      const minDist = puck.r + paddle.r;
+
+      if (dist < minDist && dist > 0) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+
+        puck.x = paddle.x + nx * minDist;
+        puck.y = paddle.y + ny * minDist;
+
+        const currentSpeed = Math.hypot(puck.vx, puck.vy);
+        const bounceSpeed = Math.max(currentSpeed * 1.03, 6.5);
+        puck.vx = nx * bounceSpeed + paddle.vx * 0.5;
+        puck.vy = ny * bounceSpeed + paddle.vy * 0.5;
+
+        const maxSpeed = 16;
+        const newSpeed = Math.hypot(puck.vx, puck.vy);
+        if (newSpeed > maxSpeed) {
+          puck.vx = (puck.vx / newSpeed) * maxSpeed;
+          puck.vy = (puck.vy / newSpeed) * maxSpeed;
+        }
+
+        playHitSound(soundFreq, 0.09);
+      }
+    }
+
+    function checkWinOrReset(towardPlayer) {
+      if (playerScore >= WIN_SCORE || cpuScore >= WIN_SCORE) {
+        gameState = "GAMEOVER";
+        const isWin = playerScore >= WIN_SCORE;
+        overlayTitle.innerText = isWin ? "🎉 YOU WIN! 🎉" : "😢 YOU LOSE...";
+        overlayDesc.innerText = `最終スコア: あなた ${playerScore} - ${cpuScore} CPU`;
+        startBtn.innerText = "もう一度プレイ";
+        overlay.style.display = "flex";
+      } else {
+        resetPuck(towardPlayer);
+      }
+    }
+
+    // -----------------------------------------
+    // 4. 描画処理
+    // -----------------------------------------
+    function drawBackground() {
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        const videoRatio = video.videoWidth / video.videoHeight;
+        const canvasRatio = W / H;
+
+        if (videoRatio > canvasRatio) {
+          cropInfo.sHeight = video.videoHeight;
+          cropInfo.sWidth = video.videoHeight * canvasRatio;
+          cropInfo.sx = (video.videoWidth - cropInfo.sWidth) / 2;
+          cropInfo.sy = 0;
+        } else {
+          cropInfo.sWidth = video.videoWidth;
+          cropInfo.sHeight = video.videoWidth / canvasRatio;
+          cropInfo.sx = 0;
+          cropInfo.sy = (video.videoHeight - cropInfo.sHeight) / 2;
+        }
+
+        ctx.save();
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, cropInfo.sx, cropInfo.sy, cropInfo.sWidth, cropInfo.sHeight, -W, 0, W, H);
+        ctx.restore();
+      }
+
+      ctx.fillStyle = "rgba(8, 12, 24, 0.58)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.strokeStyle = "rgba(0, 240, 255, 0.35)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, H / 2);
+      ctx.lineTo(W, H / 2);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(W / 2, H / 2, 65, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const goalLeft = (W - GOAL_WIDTH) / 2;
+      ctx.fillStyle = "rgba(255, 50, 100, 0.35)";
+      ctx.fillRect(goalLeft, 0, GOAL_WIDTH, 10);
+
+      ctx.fillStyle = "rgba(0, 255, 160, 0.35)";
+      ctx.fillRect(goalLeft, H - 10, GOAL_WIDTH, 10);
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+      ctx.font = "bold 48px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(cpuScore, 24, H / 2 - 20);
+      ctx.fillText(playerScore, 24, H / 2 + 56);
+    }
+
+    function drawHandSkeleton() {
+      if (!latestLandmarks) return;
+      ctx.strokeStyle = "rgba(0, 255, 136, 0.35)";
+      ctx.lineWidth = 2;
+
+      for (const conn of HandLandmarker.HAND_CONNECTIONS) {
+        const p1 = toCanvasCoord(latestLandmarks[conn.start].x, latestLandmarks[conn.start].y);
+        const p2 = toCanvasCoord(latestLandmarks[conn.end].x, latestLandmarks[conn.end].y);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+
+      // 手の向き（操縦桿ベクトル）をパドル上に矢印で表示
+      const inputMag = Math.hypot(handInput.x, handInput.y);
+      if (inputMag > 0.05) {
+        const arrowLen = Math.min(inputMag, 1) * 55;
+        const angle = Math.atan2(handInput.y, handInput.x);
+        const endX = player.x + Math.cos(angle) * arrowLen;
+        const endY = player.y + Math.sin(angle) * arrowLen;
+
+        ctx.save();
+        ctx.strokeStyle = "#00ff88";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+
+        // 矢印の先端
+        ctx.fillStyle = "#00ff88";
+        ctx.beginPath();
+        ctx.arc(endX, endY, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawCircle(x, y, r, color, glowColor) {
+      ctx.save();
+      ctx.shadowBlur = 15;
+      ctx.shadowColor = glowColor;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // -----------------------------------------
+    // 5. メインループ
+    // -----------------------------------------
+    function gameLoop() {
+      if (video.videoWidth > 0 && lastVideoTime !== video.currentTime) {
+        lastVideoTime = video.currentTime;
+        const results = handLandmarker.detectForVideo(video, performance.now());
+        latestLandmarks = (results.landmarks && results.landmarks.length > 0)
+          ? results.landmarks[0]
+          : null;
+      }
+
+      updateHandOrientation();
+      drawBackground();
+      drawHandSkeleton();
+
+      if (gameState === "PLAYING") {
+        updatePhysics();
+      }
+
+      drawCircle(cpu.x, cpu.y, cpu.r, "#ff3366", "#ff3366");
+      drawCircle(player.x, player.y, player.r, "#00f0ff", "#00f0ff");
+      drawCircle(puck.x, puck.y, puck.r, "#ffea00", "#ffea00");
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    init();
+  </script>
+</body>
+</html>

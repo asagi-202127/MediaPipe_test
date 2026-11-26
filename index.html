@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Air Ring Harp - 10音スケール拡張版</title>
+  <style>
+    :root {
+      --sidebar-w: 142px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0b0e17;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+      width: 100vw;
+      height: 100dvh;
+      user-select: none;
+    }
+    body.sidebar-collapsed {
+      --sidebar-w: 48px;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      opacity: 0.45;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    /* 音色＆音階切り替えサイドバー */
+    #sidebar {
+      position: absolute;
+      top: 10px;
+      bottom: 10px;
+      left: 10px;
+      width: var(--sidebar-w);
+      background: rgba(15, 20, 36, 0.8);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      padding: 8px;
+      gap: 6px;
+      z-index: 5;
+      transition: width 0.22s ease;
+      overflow: hidden;
+    }
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 2px 5px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+      min-height: 28px;
+      flex-shrink: 0;
+    }
+    .sidebar-title {
+      font-size: 0.68rem;
+      font-weight: bold;
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+      white-space: nowrap;
+    }
+    body.sidebar-collapsed .sidebar-title,
+    body.sidebar-collapsed .section-label {
+      display: none;
+    }
+    #toggleSidebarBtn {
+      background: rgba(255, 255, 255, 0.08);
+      border: none;
+      color: #cbd5e1;
+      width: 28px;
+      height: 24px;
+      border-radius: 7px;
+      font-size: 0.72rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    body.sidebar-collapsed .sidebar-header {
+      justify-content: center;
+    }
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-right: 1px;
+    }
+    .sidebar-scroll::-webkit-scrollbar {
+      width: 0px;
+    }
+    .menu-section {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .section-label {
+      font-size: 0.64rem;
+      font-weight: 700;
+      color: #64748b;
+      letter-spacing: 0.08em;
+      padding-left: 4px;
+      margin-top: 2px;
+    }
+    .menu-btn {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      padding: 8px 8px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 10px;
+      color: #cbd5e1;
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: left;
+      white-space: nowrap;
+    }
+    body.sidebar-collapsed .menu-btn {
+      justify-content: center;
+      padding: 8px 0;
+    }
+    body.sidebar-collapsed .btn-label {
+      display: none;
+    }
+    .btn-icon {
+      font-size: 0.95rem;
+      flex-shrink: 0;
+    }
+    .tone-btn.active {
+      background: linear-gradient(135deg, rgba(100, 245, 255, 0.24), rgba(167, 139, 250, 0.24));
+      border-color: #64f5ff;
+      color: #ffffff;
+      box-shadow: 0 0 10px rgba(100, 245, 255, 0.22);
+    }
+    .scale-btn.active {
+      background: linear-gradient(135deg, rgba(244, 114, 182, 0.24), rgba(251, 191, 36, 0.22));
+      border-color: #f472b6;
+      color: #ffffff;
+      box-shadow: 0 0 10px rgba(244, 114, 182, 0.22);
+    }
+
+    /* 上部ステータスHUD */
+    #hud {
+      position: absolute;
+      top: 14px;
+      left: calc(var(--sidebar-w) + 20px);
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      color: #94a3b8;
+      pointer-events: none;
+      gap: 8px;
+      transition: left 0.22s ease;
+    }
+    #statusText {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-right {
+      display: flex;
+      gap: 10px;
+      font-weight: bold;
+      color: #e2e8f0;
+      flex-shrink: 0;
+    }
+
+    /* スタート画面オーバーレイ */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(11, 14, 23, 0.92);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      z-index: 20;
+      padding: 24px;
+      text-align: center;
+    }
+    #overlay h1 {
+      font-size: 1.6rem;
+      letter-spacing: 0.08em;
+      color: #64f5ff;
+    }
+    #overlay p {
+      font-size: 0.92rem;
+      color: #cbd5e1;
+      line-height: 1.65;
+      max-width: 380px;
+    }
+    #startBtn {
+      padding: 14px 36px;
+      font-size: 1.05rem;
+      font-weight: bold;
+      color: #0b0e17;
+      background: linear-gradient(135deg, #64f5ff, #a78bfa);
+      border: none;
+      border-radius: 999px;
+      cursor: pointer;
+      box-shadow: 0 4px 20px rgba(100, 245, 255, 0.4);
+    }
+    #startBtn:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+
+    <!-- 音色＆音階サイドバー -->
+    <aside id="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-title">MENU</span>
+        <button id="toggleSidebarBtn" title="サイドバー開閉">◀</button>
+      </div>
+      <div class="sidebar-scroll">
+        <div class="menu-section">
+          <div class="section-label">TONE / 音色</div>
+          <button class="menu-btn tone-btn active" data-tone="harp">
+            <span class="btn-icon">🪕</span>
+            <span class="btn-label">ハープ</span>
+          </button>
+          <button class="menu-btn tone-btn" data-tone="musicbox">
+            <span class="btn-icon">🔔</span>
+            <span class="btn-label">オルゴール</span>
+          </button>
+          <button class="menu-btn tone-btn" data-tone="synth">
+            <span class="btn-icon">🎹</span>
+            <span class="btn-label">シンセ</span>
+          </button>
+          <button class="menu-btn tone-btn" data-tone="flute">
+            <span class="btn-icon">🎶</span>
+            <span class="btn-label">フルート</span>
+          </button>
+          <button class="menu-btn tone-btn" data-tone="retro">
+            <span class="btn-icon">👾</span>
+            <span class="btn-label">8bit</span>
+          </button>
+        </div>
+
+        <div class="menu-section">
+          <div class="section-label">SCALE / 音階</div>
+          <button class="menu-btn scale-btn active" data-scale="major">
+            <span class="btn-icon">🎼</span>
+            <span class="btn-label">メジャー</span>
+          </button>
+          <button class="menu-btn scale-btn" data-scale="penta">
+            <span class="btn-icon">✨</span>
+            <span class="btn-label">メジャーペンタ</span>
+          </button>
+          <button class="menu-btn scale-btn" data-scale="minor">
+            <span class="btn-icon">🌙</span>
+            <span class="btn-label">マイナー</span>
+          </button>
+          <button class="menu-btn scale-btn" data-scale="minorpenta">
+            <span class="btn-icon">🎸</span>
+            <span class="btn-label">マイナーペンタ</span>
+          </button>
+          <button class="menu-btn scale-btn" data-scale="ryukyu">
+            <span class="btn-icon">🌺</span>
+            <span class="btn-label">琉球音階</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <div id="hud">
+      <span id="statusText">AIモデル準備中...</span>
+      <div class="hud-right">
+        <span id="vibText">〰 0%</span>
+        <span id="noteText">♪ --</span>
+      </div>
+    </div>
+
+    <div id="overlay">
+      <h1>AIR RING HARP</h1>
+      <p>
+        ① <strong>親指と人差し指をつまむ</strong>と発音<br>
+        ② 左のバーで<strong>音色（5種）</strong>と<strong>スケール（5種）</strong>を切替<br>
+        ③ つまんだままスライドで連続演奏・<strong>握り込み</strong>でビブラート！
+      </p>
+      <button id="startBtn" disabled>読み込み中...</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3";
+
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const startBtn = document.getElementById("startBtn");
+    const statusText = document.getElementById("statusText");
+    const noteText = document.getElementById("noteText");
+    const vibText = document.getElementById("vibText");
+    const toggleSidebarBtn = document.getElementById("toggleSidebarBtn");
+    const toneButtons = document.querySelectorAll(".tone-btn");
+    const scaleButtons = document.querySelectorAll(".scale-btn");
+
+    // 5種類のスケール定義（ペンタ2種・琉球音階は2オクターブ=10音構成）
+    const SCALES = {
+      major: {
+        name: "メジャー（13音）",
+        showFlats: true,
+        mainNotes: [
+          { label: "ド",   sub: "C4", freq: 261.63, color: "#ff5e7e" },
+          { label: "レ",   sub: "D4", freq: 293.66, color: "#ff9a5e" },
+          { label: "ミ",   sub: "E4", freq: 329.63, color: "#ffd95e" },
+          { label: "ファ", sub: "F4", freq: 349.23, color: "#6be675" },
+          { label: "ソ",   sub: "G4", freq: 392.00, color: "#4deeea" },
+          { label: "ラ",   sub: "A4", freq: 440.00, color: "#5e9eff" },
+          { label: "シ",   sub: "B4", freq: 493.88, color: "#a77bff" },
+          { label: "ド",   sub: "C5", freq: 523.25, color: "#ff6be6" }
+        ],
+        flatNotes: [
+          { label: "レ♭", sub: "Db4", freq: 277.18, color: "#c084fc", boundaryIndex: 1 },
+          { label: "ミ♭", sub: "Eb4", freq: 311.13, color: "#c084fc", boundaryIndex: 2 },
+          { label: "ソ♭", sub: "Gb4", freq: 369.99, color: "#818cf8", boundaryIndex: 4 },
+          { label: "ラ♭", sub: "Ab4", freq: 415.30, color: "#818cf8", boundaryIndex: 5 },
+          { label: "シ♭", sub: "Bb4", freq: 466.16, color: "#818cf8", boundaryIndex: 6 }
+        ]
+      },
+      penta: {
+        name: "メジャーペンタ（10音）",
+        showFlats: false,
+        mainNotes: [
+          // 1オクターブ目 (C4〜A4)
+          { label: "ド", sub: "C4", freq: 261.63, color: "#ff5e7e" },
+          { label: "レ", sub: "D4", freq: 293.66, color: "#ff9a5e" },
+          { label: "ミ", sub: "E4", freq: 329.63, color: "#ffd95e" },
+          { label: "ソ", sub: "G4", freq: 392.00, color: "#4deeea" },
+          { label: "ラ", sub: "A4", freq: 440.00, color: "#5e9eff" },
+          // 2オクターブ目 (C5〜A5)
+          { label: "ド", sub: "C5", freq: 523.25, color: "#ff7597" },
+          { label: "レ", sub: "D5", freq: 587.33, color: "#ffae75" },
+          { label: "ミ", sub: "E5", freq: 659.25, color: "#ffe075" },
+          { label: "ソ", sub: "G5", freq: 783.99, color: "#6ef3f0" },
+          { label: "ラ", sub: "A5", freq: 880.00, color: "#78afff" }
+        ],
+        flatNotes: []
+      },
+      minor: {
+        name: "マイナー（8音）",
+        showFlats: false,
+        mainNotes: [
+          { label: "ド",   sub: "C4",  freq: 261.63, color: "#818cf8" },
+          { label: "レ",   sub: "D4",  freq: 293.66, color: "#60a5fa" },
+          { label: "ミ♭", sub: "Eb4", freq: 311.13, color: "#38bdf8" },
+          { label: "ファ", sub: "F4",  freq: 349.23, color: "#34d399" },
+          { label: "ソ",   sub: "G4",  freq: 392.00, color: "#a78bfa" },
+          { label: "ラ♭", sub: "Ab4", freq: 415.30, color: "#c084fc" },
+          { label: "シ♭", sub: "Bb4", freq: 466.16, color: "#e879f9" },
+          { label: "ド",   sub: "C5",  freq: 523.25, color: "#f472b6" }
+        ],
+        flatNotes: []
+      },
+      minorpenta: {
+        name: "マイナーペンタ（10音）",
+        showFlats: false,
+        mainNotes: [
+          // 1オクターブ目 (C4〜Bb4)
+          { label: "ド",   sub: "C4",  freq: 261.63, color: "#f43f5e" },
+          { label: "ミ♭", sub: "Eb4", freq: 311.13, color: "#fb923c" },
+          { label: "ファ", sub: "F4",  freq: 349.23, color: "#facc15" },
+          { label: "ソ",   sub: "G4",  freq: 392.00, color: "#2dd4bf" },
+          { label: "シ♭", sub: "Bb4", freq: 466.16, color: "#818cf8" },
+          // 2オクターブ目 (C5〜Bb5)
+          { label: "ド",   sub: "C5",  freq: 523.25, color: "#fb7185" },
+          { label: "ミ♭", sub: "Eb5", freq: 622.25, color: "#fdba74" },
+          { label: "ファ", sub: "F5",  freq: 698.46, color: "#fde047" },
+          { label: "ソ",   sub: "G5",  freq: 783.99, color: "#5eead4" },
+          { label: "シ♭", sub: "Bb5", freq: 932.33, color: "#a5b4fc" }
+        ],
+        flatNotes: []
+      },
+      ryukyu: {
+        name: "琉球音階（10音）",
+        showFlats: false,
+        mainNotes: [
+          // 1オクターブ目 (C4〜B4)
+          { label: "ド",   sub: "C4", freq: 261.63, color: "#fb7185" },
+          { label: "ミ",   sub: "E4", freq: 329.63, color: "#fbbf24" },
+          { label: "ファ", sub: "F4", freq: 349.23, color: "#34d399" },
+          { label: "ソ",   sub: "G4", freq: 392.00, color: "#22d3ee" },
+          { label: "シ",   sub: "B4", freq: 493.88, color: "#a78bfa" },
+          // 2オクターブ目 (C5〜B5)
+          { label: "ド",   sub: "C5", freq: 523.25, color: "#f472b6" },
+          { label: "ミ",   sub: "E5", freq: 659.25, color: "#fcd34d" },
+          { label: "ファ", sub: "F5", freq: 698.46, color: "#6ee7b7" },
+          { label: "ソ",   sub: "G5", freq: 783.99, color: "#67e8f9" },
+          { label: "シ",   sub: "B5", freq: 987.77, color: "#c4b5fd" }
+        ],
+        flatNotes: []
+      }
+    };
+
+    let currentTone = "harp";
+    let currentScaleKey = "major";
+    let activeNotes = [];
+
+    function rebuildActiveNotes() {
+      const scale = SCALES[currentScaleKey];
+      activeNotes = [
+        ...scale.mainNotes.map((n, idx) => ({ ...n, id: idx, isFlat: false, whiteIndex: idx })),
+        ...scale.flatNotes.map((n, idx) => ({ ...n, id: scale.mainNotes.length + idx, isFlat: true }))
+      ];
+    }
+    rebuildActiveNotes();
+
+    // サイドバー開閉処理
+    toggleSidebarBtn.addEventListener("click", () => {
+      const collapsed = document.body.classList.toggle("sidebar-collapsed");
+      toggleSidebarBtn.innerText = collapsed ? "▶" : "◀";
+    });
+
+    // 音色ボタン選択処理
+    toneButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        toneButtons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentTone = btn.dataset.tone;
+
+        if (audioCtx) {
+          playPreviewNote(activeNotes[0]);
+        }
+      });
+    });
+
+    // スケールボタン選択処理
+    scaleButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        scaleButtons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentScaleKey = btn.dataset.scale;
+        rebuildActiveNotes();
+
+        handStates.Left.lastPlayedId = -1;
+        handStates.Right.lastPlayedId = -1;
+        statusText.innerText = SCALES[currentScaleKey].name;
+
+        if (audioCtx) {
+          playPreviewNote(activeNotes[0]);
+        }
+      });
+    });
+
+    let handLandmarker = null;
+    let audioCtx = null;
+    let lastVideoTime = -1;
+    let cachedHandsData = [];
+
+    const handStates = {
+      Left: { isPinching: false, lastPlayedId: -1, activeVoice: null },
+      Right: { isPinching: false, lastPlayedId: -1, activeVoice: null }
+    };
+
+    const ripples = [];
+
+    // 1. MediaPipe HandLandmarker 初期化
+    async function initHandLandmarker() {
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+      );
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 2,
+        minHandDetectionConfidence: 0.6,
+        minTrackingConfidence: 0.6
+      });
+
+      statusText.innerText = "準備完了";
+      startBtn.disabled = false;
+      startBtn.innerText = "カメラを起動して演奏する";
+    }
+
+    // 2. 音色エンジン
+    function createToneVoice(note, initialVibrato = 0, isPreview = false) {
+      const now = audioCtx.currentTime;
+      const masterGain = audioCtx.createGain();
+      masterGain.connect(audioCtx.destination);
+
+      const lfo = audioCtx.createOscillator();
+      lfo.type = "sine";
+      lfo.frequency.setValueAtTime(5.5, now);
+      lfo.start(now);
+
+      const oscs = [lfo];
+      const lfoTargets = [];
+      const maxDepth = note.freq * 0.028;
+
+      function attachVibrato(freqParam, ratio = 1) {
+        const lfoGain = audioCtx.createGain();
+        lfoGain.gain.setValueAtTime(maxDepth * ratio * initialVibrato, now);
+        lfo.connect(lfoGain);
+        lfoGain.connect(freqParam);
+        lfoTargets.push({ gainNode: lfoGain, ratio });
+      }
+
+      const volScale = isPreview ? 0.55 : 1.0;
+
+      if (currentTone === "harp") {
+        const osc1 = audioCtx.createOscillator();
+        osc1.type = "sine";
+        osc1.frequency.setValueAtTime(note.freq, now);
+
+        const osc2 = audioCtx.createOscillator();
+        osc2.type = "triangle";
+        osc2.frequency.setValueAtTime(note.freq * 2, now);
+
+        const subGain2 = audioCtx.createGain();
+        subGain2.gain.setValueAtTime(0.22, now);
+
+        attachVibrato(osc1.frequency, 1);
+        attachVibrato(osc2.frequency, 2);
+
+        osc1.connect(masterGain);
+        osc2.connect(subGain2);
+        subGain2.connect(masterGain);
+
+        masterGain.gain.setValueAtTime(0.001, now);
+        masterGain.gain.linearRampToValueAtTime(0.30 * volScale, now + 0.025);
+        masterGain.gain.exponentialRampToValueAtTime(0.04 * volScale, now + 3.5);
+
+        osc1.start(now);
+        osc2.start(now);
+        oscs.push(osc1, osc2);
+
+      } else if (currentTone === "musicbox") {
+        const osc1 = audioCtx.createOscillator();
+        osc1.type = "sine";
+        osc1.frequency.setValueAtTime(note.freq * 2, now);
+
+        const osc2 = audioCtx.createOscillator();
+        osc2.type = "sine";
+        osc2.frequency.setValueAtTime(note.freq * 6, now);
+
+        const bellGain = audioCtx.createGain();
+        bellGain.gain.setValueAtTime(0.28, now);
+        bellGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+        attachVibrato(osc1.frequency, 2);
+        attachVibrato(osc2.frequency, 6);
+
+        osc1.connect(masterGain);
+        osc2.connect(bellGain);
+        bellGain.connect(masterGain);
+
+        masterGain.gain.setValueAtTime(0.001, now);
+        masterGain.gain.linearRampToValueAtTime(0.26 * volScale, now + 0.008);
+        masterGain.gain.exponentialRampToValueAtTime(0.015 * volScale, now + 2.4);
+
+        osc1.start(now);
+        osc2.start(now);
+        oscs.push(osc1, osc2);
+
+      } else if (currentTone === "synth") {
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(note.freq * 4.5, now);
+        filter.Q.setValueAtTime(3.0, now);
+        filter.connect(masterGain);
+
+        const osc1 = audioCtx.createOscillator();
+        osc1.type = "sawtooth";
+        osc1.frequency.setValueAtTime(note.freq, now);
+        osc1.detune.setValueAtTime(-7, now);
+
+        const osc2 = audioCtx.createOscillator();
+        osc2.type = "sawtooth";
+        osc2.frequency.setValueAtTime(note.freq, now);
+        osc2.detune.setValueAtTime(7, now);
+
+        attachVibrato(osc1.frequency, 1);
+        attachVibrato(osc2.frequency, 1);
+
+        osc1.connect(filter);
+        osc2.connect(filter);
+
+        masterGain.gain.setValueAtTime(0.001, now);
+        masterGain.gain.linearRampToValueAtTime(0.16 * volScale, now + 0.04);
+        masterGain.gain.setTargetAtTime(0.12 * volScale, now + 0.1, 0.5);
+
+        osc1.start(now);
+        osc2.start(now);
+        oscs.push(osc1, osc2);
+
+      } else if (currentTone === "flute") {
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(note.freq * 3, now);
+        filter.connect(masterGain);
+
+        const osc1 = audioCtx.createOscillator();
+        osc1.type = "triangle";
+        osc1.frequency.setValueAtTime(note.freq, now);
+
+        const osc2 = audioCtx.createOscillator();
+        osc2.type = "sine";
+        osc2.frequency.setValueAtTime(note.freq * 2, now);
+
+        const overtoneGain = audioCtx.createGain();
+        overtoneGain.gain.setValueAtTime(0.14, now);
+
+        attachVibrato(osc1.frequency, 1);
+        attachVibrato(osc2.frequency, 2);
+
+        osc1.connect(filter);
+        osc2.connect(overtoneGain);
+        overtoneGain.connect(filter);
+
+        masterGain.gain.setValueAtTime(0.001, now);
+        masterGain.gain.linearRampToValueAtTime(0.32 * volScale, now + 0.14);
+        masterGain.gain.setTargetAtTime(0.25 * volScale, now + 0.2, 0.8);
+
+        osc1.start(now);
+        osc2.start(now);
+        oscs.push(osc1, osc2);
+
+      } else if (currentTone === "retro") {
+        const osc1 = audioCtx.createOscillator();
+        osc1.type = "square";
+        osc1.frequency.setValueAtTime(note.freq, now);
+
+        attachVibrato(osc1.frequency, 1);
+        osc1.connect(masterGain);
+
+        masterGain.gain.setValueAtTime(0.001, now);
+        masterGain.gain.linearRampToValueAtTime(0.14 * volScale, now + 0.01);
+        masterGain.gain.exponentialRampToValueAtTime(0.06 * volScale, now + 1.8);
+
+        osc1.start(now);
+        oscs.push(osc1);
+      }
+
+      return { oscs, lfo, lfoTargets, masterGain, baseFreq: note.freq };
+    }
+
+    function playPreviewNote(note) {
+      if (!audioCtx || !note) return;
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const previewVoice = createToneVoice(note, 0, true);
+      setTimeout(() => stopVoice(previewVoice, 0.15), 260);
+    }
+
+    function stopVoice(voice, releaseTime = 0.12) {
+      if (!voice || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      try {
+        voice.masterGain.gain.cancelScheduledValues(now);
+        voice.masterGain.gain.setValueAtTime(Math.max(voice.masterGain.gain.value, 0.0001), now);
+        voice.masterGain.gain.exponentialRampToValueAtTime(0.0001, now + releaseTime);
+        voice.oscs.forEach((osc) => osc.stop(now + releaseTime + 0.03));
+      } catch (e) {}
+    }
+
+    function startVoice(handKey, note, initialVibrato = 0) {
+      if (!audioCtx) return;
+      if (audioCtx.state === "suspended") audioCtx.resume();
+
+      if (handStates[handKey].activeVoice) {
+        stopVoice(handStates[handKey].activeVoice, 0.07);
+      }
+
+      const voice = createToneVoice(note, initialVibrato, false);
+      handStates[handKey].activeVoice = voice;
+      noteText.innerText = `♪ ${note.label} (${note.sub})`;
+    }
+
+    function updateVoiceVibrato(voice, vibratoDepth) {
+      if (!voice || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      const maxDepth = voice.baseFreq * 0.028;
+      voice.lfoTargets.forEach((t) => {
+        t.gainNode.gain.setTargetAtTime(maxDepth * t.ratio * vibratoDepth, now, 0.04);
+      });
+      voice.lfo.frequency.setTargetAtTime(4.8 + vibratoDepth * 2.4, now, 0.05);
+    }
+
+    startBtn.addEventListener("click", async () => {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      await audioCtx.resume();
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "user",
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        });
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          video.play();
+          overlay.style.display = "none";
+          statusText.innerText = SCALES[currentScaleKey].name;
+          requestAnimationFrame(renderLoop);
+        };
+      } catch (err) {
+        alert("カメラの起動に失敗しました。アクセス許可を確認してください。");
+      }
+    });
+
+    function mapLandmarkToScreen(normX, normY, cw, ch) {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const videoAspect = vw / vh;
+      const canvasAspect = cw / ch;
+
+      let scale, offsetX, offsetY;
+      if (canvasAspect > videoAspect) {
+        scale = cw / vw;
+        offsetX = 0;
+        offsetY = (ch - vh * scale) / 2;
+      } else {
+        scale = ch / vh;
+        offsetX = (cw - vw * scale) / 2;
+        offsetY = 0;
+      }
+
+      const rawX = normX * vw * scale + offsetX;
+      const y = normY * vh * scale + offsetY;
+      const x = cw - rawX;
+      return { x, y };
+    }
+
+    function renderLoop() {
+      requestAnimationFrame(renderLoop);
+
+      if (!handLandmarker || !video.srcObject || video.videoWidth === 0) return;
+
+      const cw = canvas.clientWidth;
+      const ch = canvas.clientHeight;
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+
+      ctx.clearRect(0, 0, cw, ch);
+
+      const scaleDef = SCALES[currentScaleKey];
+      const mainCount = scaleDef.mainNotes.length;
+      const hasFlats = scaleDef.showFlats;
+
+      const centerX = cw / 2;
+      const centerY = ch / 2;
+      const minDim = Math.min(cw, ch);
+      const outerRadius = minDim * 0.44;
+      const innerRadius = minDim * 0.17;
+      const flatInnerRadius = innerRadius + (outerRadius - innerRadius) * 0.42;
+      const sliceAngle = (Math.PI * 2) / mainCount;
+      const flatHalfAngle = sliceAngle * 0.25;
+
+      function hitTestNote(px, py) {
+        const dist = Math.hypot(px - centerX, py - centerY);
+        if (dist < innerRadius || dist > outerRadius) return null;
+
+        const angle = Math.atan2(py - centerY, px - centerX);
+        const normAngle = (angle + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2);
+
+        if (hasFlats && dist >= flatInnerRadius) {
+          for (const note of activeNotes) {
+            if (!note.isFlat) continue;
+            const centerAng = note.boundaryIndex * sliceAngle;
+            if (normAngle >= centerAng - flatHalfAngle && normAngle <= centerAng + flatHalfAngle) {
+              return note;
+            }
+          }
+        }
+
+        const whiteIdx = Math.min(
+          Math.floor((normAngle / (Math.PI * 2)) * mainCount),
+          mainCount - 1
+        );
+        return activeNotes[whiteIdx] || null;
+      }
+
+      if (lastVideoTime !== video.currentTime) {
+        lastVideoTime = video.currentTime;
+        const results = handLandmarker.detectForVideo(video, performance.now());
+
+        const nextHandsData = [];
+        const detectedKeys = new Set();
+
+        if (results.landmarks && results.handednesses) {
+          for (let i = 0; i < results.landmarks.length; i++) {
+            const lm = results.landmarks[i];
+            let handKey = results.handednesses[i][0].categoryName;
+            if (detectedKeys.has(handKey)) {
+              handKey = handKey === "Left" ? "Right" : "Left";
+            }
+            detectedKeys.add(handKey);
+
+            const thumb = mapLandmarkToScreen(lm[4].x, lm[4].y, cw, ch);
+            const index = mapLandmarkToScreen(lm[8].x, lm[8].y, cw, ch);
+            const wrist = mapLandmarkToScreen(lm[0].x, lm[0].y, cw, ch);
+            const midBase = mapLandmarkToScreen(lm[9].x, lm[9].y, cw, ch);
+
+            const handSize = Math.max(Math.hypot(wrist.x - midBase.x, wrist.y - midBase.y), 20);
+            const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+            const pinchRatio = pinchDist / handSize;
+
+            const state = handStates[handKey];
+            if (!state.isPinching && pinchRatio < 0.27) {
+              state.isPinching = true;
+            } else if (state.isPinching && pinchRatio > 0.37) {
+              state.isPinching = false;
+              state.lastPlayedId = -1;
+              if (state.activeVoice) {
+                stopVoice(state.activeVoice, 0.15);
+                state.activeVoice = null;
+              }
+            }
+
+            const midTip = mapLandmarkToScreen(lm[12].x, lm[12].y, cw, ch);
+            const ringTip = mapLandmarkToScreen(lm[16].x, lm[16].y, cw, ch);
+            const pinkyTip = mapLandmarkToScreen(lm[20].x, lm[20].y, cw, ch);
+
+            const avgCurlDist = (
+              Math.hypot(midTip.x - wrist.x, midTip.y - wrist.y) +
+              Math.hypot(ringTip.x - wrist.x, ringTip.y - wrist.y) +
+              Math.hypot(pinkyTip.x - wrist.x, pinkyTip.y - wrist.y)
+            ) / 3;
+
+            const curlRatio = avgCurlDist / handSize;
+            const vibratoDepth = Math.min(Math.max((1.55 - curlRatio) / 0.55, 0), 1);
+
+            const cursorX = (thumb.x + index.x) / 2;
+            const cursorY = (thumb.y + index.y) / 2;
+
+            const hoveredNote = hitTestNote(cursorX, cursorY);
+            const hoveredId = hoveredNote ? hoveredNote.id : -1;
+
+            if (state.isPinching) {
+              if (hoveredNote) {
+                if (hoveredNote.id !== state.lastPlayedId) {
+                  state.lastPlayedId = hoveredNote.id;
+                  startVoice(handKey, hoveredNote, vibratoDepth);
+                  ripples.push({
+                    x: cursorX,
+                    y: cursorY,
+                    color: hoveredNote.color,
+                    radius: 10,
+                    alpha: 1
+                  });
+                } else if (state.activeVoice) {
+                  updateVoiceVibrato(state.activeVoice, vibratoDepth);
+                }
+              } else {
+                state.lastPlayedId = -1;
+              }
+            }
+
+            nextHandsData.push({
+              thumb, index, cursorX, cursorY,
+              isPinching: state.isPinching,
+              hoveredId,
+              vibratoDepth
+            });
+          }
+        }
+
+        for (const key of ["Left", "Right"]) {
+          if (!detectedKeys.has(key) && handStates[key].isPinching) {
+            handStates[key].isPinching = false;
+            handStates[key].lastPlayedId = -1;
+            if (handStates[key].activeVoice) {
+              stopVoice(handStates[key].activeVoice, 0.15);
+              handStates[key].activeVoice = null;
+            }
+          }
+        }
+
+        cachedHandsData = nextHandsData;
+
+        const maxVib = cachedHandsData.reduce((max, h) => h.isPinching ? Math.max(max, h.vibratoDepth) : max, 0);
+        vibText.innerText = `〰 ${Math.round(maxVib * 100)}%`;
+      }
+
+      const hoveredSet = new Set(cachedHandsData.map(h => h.hoveredId).filter(id => id !== -1));
+
+      // --- ① メイン音階リングを描画（8等分または10等分に自動対応） ---
+      for (const note of activeNotes) {
+        if (note.isFlat) continue;
+        const startAngle = -Math.PI / 2 + note.whiteIndex * sliceAngle;
+        const endAngle = startAngle + sliceAngle;
+        const isHovered = hoveredSet.has(note.id);
+
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, outerRadius, startAngle + 0.015, endAngle - 0.015);
+        ctx.arc(centerX, centerY, innerRadius, endAngle - 0.015, startAngle + 0.015, true);
+        ctx.closePath();
+
+        ctx.fillStyle = isHovered ? note.color + "99" : note.color + "28";
+        ctx.fill();
+        ctx.lineWidth = isHovered ? 3 : 1.5;
+        ctx.strokeStyle = isHovered ? "#ffffff" : note.color + "99";
+        ctx.stroke();
+
+        const midAngle = startAngle + sliceAngle / 2;
+        const textRadius = hasFlats
+          ? (innerRadius + flatInnerRadius) * 0.51
+          : (innerRadius + outerRadius) * 0.5;
+        const tx = centerX + Math.cos(midAngle) * textRadius;
+        const ty = centerY + Math.sin(midAngle) * textRadius;
+
+        ctx.fillStyle = isHovered ? "#ffffff" : "#f1f5f9";
+        const fontScale = hasFlats ? 0.036 : (mainCount >= 10 ? 0.037 : 0.043);
+        ctx.font = `bold ${Math.round(minDim * fontScale)}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(note.label, tx, ty);
+      }
+
+      // --- ② メジャー選択時のみ黒鍵5音（♭）を外周寄りに描画 ---
+      if (hasFlats) {
+        for (const note of activeNotes) {
+          if (!note.isFlat) continue;
+          const centerAng = -Math.PI / 2 + note.boundaryIndex * sliceAngle;
+          const startAngle = centerAng - flatHalfAngle;
+          const endAngle = centerAng + flatHalfAngle;
+          const isHovered = hoveredSet.has(note.id);
+
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, outerRadius, startAngle, endAngle);
+          ctx.arc(centerX, centerY, flatInnerRadius, endAngle, startAngle, true);
+          ctx.closePath();
+
+          ctx.fillStyle = isHovered ? "#7c3aed" : "rgba(13, 16, 30, 0.94)";
+          ctx.fill();
+
+          ctx.lineWidth = isHovered ? 3 : 2;
+          ctx.strokeStyle = isHovered ? "#ffffff" : "#a78bfa";
+          ctx.stroke();
+
+          const flatTextRadius = (flatInnerRadius + outerRadius) / 2;
+          const tx = centerX + Math.cos(centerAng) * flatTextRadius;
+          const ty = centerY + Math.sin(centerAng) * flatTextRadius;
+
+          ctx.fillStyle = isHovered ? "#ffffff" : "#ddd6fe";
+          ctx.font = `bold ${Math.round(minDim * 0.028)}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(note.label, tx, ty);
+        }
+      }
+
+      // --- ③ 波紋エフェクト描画 ---
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const r = ripples[i];
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+        ctx.strokeStyle = r.color;
+        ctx.globalAlpha = r.alpha;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        r.radius += 4;
+        r.alpha -= 0.03;
+        if (r.alpha <= 0) ripples.splice(i, 1);
+      }
+
+      // --- ④ 指先カーソルの描画 ---
+      const timeSec = performance.now() / 1000;
+      for (const h of cachedHandsData) {
+        ctx.beginPath();
+        ctx.moveTo(h.thumb.x, h.thumb.y);
+        ctx.lineTo(h.index.x, h.index.y);
+        ctx.strokeStyle = h.isPinching ? "#64f5ff" : "rgba(255,255,255,0.5)";
+        ctx.lineWidth = h.isPinching ? 4 : 2;
+        ctx.stroke();
+
+        if (h.isPinching && h.vibratoDepth > 0.05) {
+          const pulse = Math.sin(timeSec * 35) * (6 * h.vibratoDepth);
+          ctx.beginPath();
+          ctx.arc(h.cursorX, h.cursorY, 16 + pulse, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(167, 139, 250, ${0.4 + h.vibratoDepth * 0.6})`;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(h.cursorX, h.cursorY, h.isPinching ? 11 : 8, 0, Math.PI * 2);
+        ctx.fillStyle = h.isPinching ? "#64f5ff" : "#ffffff";
+        ctx.fill();
+      }
+    }
+
+    initHandLandmarker();
+  </script>
+</body>
+</html>
